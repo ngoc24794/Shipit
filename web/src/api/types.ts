@@ -72,6 +72,7 @@ export type StepStatus = 'pending' | 'running' | 'success' | 'failed' | 'skipped
 
 export interface TriggerRunOptions {
   skipSteps?: StepName[]
+  gitBranch?: string
 }
 
 export interface Run {
@@ -80,6 +81,7 @@ export interface Run {
   jobId?: number | null
   kind?: 'pipeline' | 'job'
   status: RunStatus
+  gitBranch?: string | null
   tag?: string | null
   image?: string | null
   failureReason?: string | null
@@ -309,4 +311,20 @@ export interface SearchGroup {
 export interface SearchResponse {
   query: string
   groups: SearchGroup[]
+}
+
+export interface RbacNamespaceSyncResult {
+  namespace: string
+  succeeded: boolean
+  error: string | null
+}
+
+export interface RbacSyncResponse {
+  results: RbacNamespaceSyncResult[]
+  allSucceeded: boolean
+}
+
+export interface RbacMutationResult<T = void> {
+  data: T
+  rbacWarning: string | null
 }
