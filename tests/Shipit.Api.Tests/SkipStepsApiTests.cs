@@ -165,4 +165,84 @@ public sealed class SkipStepsApiTests
         Assert.Single(tasks);
         Assert.Equal("skipped", tasks[0].GetProperty("status").GetString());
     }
+
+    [Fact]
+    public async Task Job_trigger_supports_skipTasks_and_validates_errors()
+    {
+        using var factory = new ApiFactory();
+        var client = await factory.LoggedInClientAsync();
+        var seeded = await client.SeedAsync();
+
+        // Pipeline run rejects skipTasks -> 400
+        var pipeBad = await client.PostAsJsonAsync(
+            $"/api/pipelines/{seeded.Pipeline}/runs",
+            new { skipTasks = new[] { 0 } });
+        Assert.Equal(HttpStatusCode.BadRequest, pipeBad.StatusCode);
+        var pipeProblem = await pipeBad.ReadJsonAsync();
+        Assert.True(pipeProblem.GetProperty("errors").TryGetProperty("skipTasks", out _));
+
+        // Create a 3-task job (positions 0, 1, 2)
+        var createRes = await client.PostAsJsonAsync("/api/jobs", new
+        {
+            name = "skip-tasks-job",
+            gitUrl = "https://git.example.com/team/job.git",
+            gitBranch = "main",
+            dockerfilePath = "Dockerfile",
+            buildContext = ".",
+            imageName = "skip-tasks-job",
+            registryHost = "registry.example.com",
+            slaveId = seeded.Slave,
+            gitCredentialId = seeded.GitCred,
+            registryCredentialId = seeded.RegCred,
+            @namespace = "devops",
+            containerName = "app",
+            tasks = new[]
+            {
+                new { label = "task-0", args = new[] { "echo", "0" }, timeoutSeconds = 60 },
+                new { label = "task-1", args = new[] { "echo", "1" }, timeoutSeconds = 60 },
+                new { label = "task-2", args = new[] { "echo", "2" }, timeoutSeconds = 60 },
+            }
+        });
+        Assert.Equal(HttpStatusCode.Created, createRes.StatusCode);
+        var jobId = (await createRes.ReadJsonAsync()).GetProperty("id").GetInt64();
+
+        // Negative position -> 400
+        var negRes = await client.PostAsJsonAsync($"/api/jobs/{jobId}/runs", new { skipTasks = new[] { -1 } });
+        Assert.Equal(HttpStatusCode.BadRequest, negRes.StatusCode);
+        Assert.True((await negRes.ReadJsonAsync()).GetProperty("errors").TryGetProperty("skipTasks", out _));
+
+        // Unknown position -> 400
+        var unknownRes = await client.PostAsJsonAsync($"/api/jobs/{jobId}/runs", new { skipTasks = new[] { 99 } });
+        Assert.Equal(HttpStatusCode.BadRequest, unknownRes.StatusCode);
+        Assert.True((await unknownRes.ReadJsonAsync()).GetProperty("errors").TryGetProperty("skipTasks", out _));
+
+        // Skipping all tasks when run_job is enabled -> 400
+        var allRes = await client.PostAsJsonAsync($"/api/jobs/{jobId}/runs", new { skipTasks = new[] { 0, 1, 2 } });
+        Assert.Equal(HttpStatusCode.BadRequest, allRes.StatusCode);
+        Assert.True((await allRes.ReadJsonAsync()).GetProperty("errors").TryGetProperty("skipTasks", out _));
+
+        // Skipping middle task (with duplicate) -> 202 and succeeds
+        var okRes = await client.PostAsJsonAsync($"/api/jobs/{jobId}/runs", new { skipTasks = new[] { 1, 1 } });
+        Assert.Equal(HttpStatusCode.Accepted, okRes.StatusCode);
+        var runId1 = (await okRes.ReadJsonAsync()).GetProperty("id").GetInt64();
+        var done1 = await client.WaitForRunAsync(runId1, "success", "failed");
+        Assert.Equal("success", done1.GetProperty("status").GetString());
+        var tasks1 = done1.GetProperty("tasks").EnumerateArray().ToList();
+        Assert.Equal("success", tasks1[0].GetProperty("status").GetString());
+        Assert.Equal("skipped", tasks1[1].GetProperty("status").GetString());
+        Assert.Equal("success", tasks1[2].GetProperty("status").GetString());
+
+        var jobRunner = Assert.IsType<FakeK8sJobRunner>(factory.Services.GetRequiredService<IK8sJobRunner>());
+        Assert.Equal(["0", "2"], jobRunner.Requests.Select(r => r.Labels["shipit/task"]).ToArray());
+
+        // Skipping all tasks when runjob IS in skipSteps -> 202 and succeeds
+        var skipAllStepRes = await client.PostAsJsonAsync(
+            $"/api/jobs/{jobId}/runs",
+            new { skipSteps = new[] { "runjob" }, skipTasks = new[] { 0, 1, 2 } });
+        Assert.Equal(HttpStatusCode.Accepted, skipAllStepRes.StatusCode);
+        var runId2 = (await skipAllStepRes.ReadJsonAsync()).GetProperty("id").GetInt64();
+        var done2 = await client.WaitForRunAsync(runId2, "success", "failed");
+        Assert.Equal("success", done2.GetProperty("status").GetString());
+        Assert.All(done2.GetProperty("tasks").EnumerateArray(), t => Assert.Equal("skipped", t.GetProperty("status").GetString()));
+    }
 }

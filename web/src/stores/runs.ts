@@ -167,7 +167,8 @@ export const useRunsStore = defineStore('runs', () => {
 
   async function triggerRun(pipelineId: number, options?: TriggerRunOptions): Promise<Run> {
     const api = getApi()
-    const newRun = options?.skipSteps?.length
+    const hasOptions = Boolean(options?.skipSteps?.length || options?.gitBranch?.trim())
+    const newRun = hasOptions
       ? await api.triggerRun(pipelineId, options)
       : await api.triggerRun(pipelineId)
     const exists = runs.value.some((r) => r.id === newRun.id)
@@ -178,7 +179,12 @@ export const useRunsStore = defineStore('runs', () => {
   }
 
   async function runJob(jobId: number, options?: TriggerRunOptions): Promise<Run> {
-    const newRun = options?.skipSteps?.length
+    const hasOptions = Boolean(
+      options?.skipSteps?.length ||
+        options?.skipTasks?.length ||
+        options?.gitBranch?.trim()
+    )
+    const newRun = hasOptions
       ? await apiRunJob(jobId, options)
       : await apiRunJob(jobId)
     const exists = runs.value.some((r) => r.id === newRun.id)

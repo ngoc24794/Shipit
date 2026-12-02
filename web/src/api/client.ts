@@ -517,6 +517,9 @@ export class HttpShipitApi implements ShipitApi {
     if (gitBranch) {
       payload.gitBranch = gitBranch
     }
+    if (options?.skipTasks && options.skipTasks.length > 0) {
+      payload.skipTasks = options.skipTasks
+    }
     const init: RequestInit = { method: 'POST' }
     if (Object.keys(payload).length > 0) {
       init.body = JSON.stringify(payload)

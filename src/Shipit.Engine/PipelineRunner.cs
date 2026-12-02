@@ -356,11 +356,27 @@ public sealed partial class PipelineRunner(
             .ToListAsync(ct)
             .ConfigureAwait(false);
 
+        var skippedPositions = (await db.RunTasks
+            .AsNoTracking()
+            .Where(t => t.RunId == p.RunId && t.Status == StepStatus.Skipped)
+            .Select(t => t.Position)
+            .ToListAsync(ct)
+            .ConfigureAwait(false))
+            .ToHashSet();
+
         var jsonOptions = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
 
         foreach (var task in jobTasks)
         {
             ct.ThrowIfCancellationRequested();
+
+            if (skippedPositions.Contains(task.Position))
+            {
+                c.Writer.CurrentStep = StepName.RunJob;
+                c.Writer.CurrentTaskPosition = task.Position;
+                await c.Writer.WriteAsync($"== Task {task.Position}: {task.Label} (skipped) ==", LogStream.System, ct).ConfigureAwait(false);
+                continue;
+            }
 
             IReadOnlyList<string> args;
             IReadOnlyList<string> envFromConfigMaps;

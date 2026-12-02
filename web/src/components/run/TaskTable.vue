@@ -40,6 +40,8 @@ function statusGlyph(status: StepStatus): { glyph: string; cls: string } {
       return { glyph: '✕', cls: 'text-danger' }
     case 'cancelled':
       return { glyph: '○', cls: 'text-warn' }
+    case 'skipped':
+      return { glyph: '─', cls: 'text-fg-dim' }
     default:
       return { glyph: '◌', cls: 'text-fg-dim' }
   }

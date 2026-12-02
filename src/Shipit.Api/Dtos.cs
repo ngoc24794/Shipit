@@ -81,7 +81,10 @@ public sealed record RunDto(
 
 public sealed record RunStepDto(string Name, string Status, DateTime? StartedAt, DateTime? FinishedAt);
 
-public sealed record TriggerRunRequest(IReadOnlyList<string>? SkipSteps = null, string? GitBranch = null);
+public sealed record TriggerRunRequest(
+    IReadOnlyList<string>? SkipSteps = null,
+    string? GitBranch = null,
+    IReadOnlyList<int>? SkipTasks = null);
 
 public sealed record RunDetailDto(
     long Id,

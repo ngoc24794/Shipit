@@ -44,3 +44,8 @@ public sealed class JobNotFoundException(long jobId)
 {
     public long JobId { get; } = jobId;
 }
+
+public sealed class InvalidSkipTasksException(string message)
+    : Exception(message)
+{
+}

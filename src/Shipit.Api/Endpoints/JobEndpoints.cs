@@ -125,7 +125,7 @@ internal static partial class JobEndpoints
 
         jobs.MapPost("{id:long}/runs", async (long id, HttpRequest http, IRunCoordinator coordinator, CancellationToken ct) =>
         {
-            var (ok, skipSteps, gitBranch, badRequest) = await RunEndpoints.TryParseTriggerRequestAsync(http, isJob: true, ct);
+            var (ok, skipSteps, gitBranch, skipTasks, badRequest) = await RunEndpoints.TryParseTriggerRequestAsync(http, isJob: true, ct);
             if (!ok)
             {
                 return badRequest!;
@@ -133,12 +133,17 @@ internal static partial class JobEndpoints
 
             try
             {
-                var run = await coordinator.TriggerJobAsync(id, ct, skipSteps, gitBranch);
+                var run = await coordinator.TriggerJobAsync(id, ct, skipSteps, gitBranch, skipTasks);
                 return Results.Json(run.ToDto(), statusCode: StatusCodes.Status202Accepted);
             }
             catch (JobNotFoundException)
             {
                 return Results.NotFound();
+            }
+            catch (InvalidSkipTasksException ex)
+            {
+                var fieldErrors = new Dictionary<string, string[]> { ["skipTasks"] = [ex.Message] };
+                return Problems.BadRequest("Invalid skipTasks", ex.Message, fieldErrors);
             }
             catch (JobRunConflictException)
             {

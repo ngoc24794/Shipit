@@ -14,7 +14,7 @@ internal static class RunEndpoints
     private static readonly TimeSpan Heartbeat = TimeSpan.FromSeconds(15);
     private const int PageSize = 500;
 
-    internal static async Task<(bool Ok, IReadOnlySet<StepName>? SkipSteps, string? GitBranch, IResult? ErrorResult)> TryParseTriggerRequestAsync(
+    internal static async Task<(bool Ok, IReadOnlySet<StepName>? SkipSteps, string? GitBranch, IReadOnlySet<int>? SkipTasks, IResult? ErrorResult)> TryParseTriggerRequestAsync(
         HttpRequest http,
         bool isJob,
         CancellationToken ct)
@@ -32,7 +32,7 @@ internal static class RunEndpoints
                 }
                 catch (JsonException)
                 {
-                    return (false, null, null, Problems.BadRequest("Invalid request body", "Request body must be valid JSON."));
+                    return (false, null, null, null, Problems.BadRequest("Invalid request body", "Request body must be valid JSON."));
                 }
             }
         }
@@ -40,7 +40,7 @@ internal static class RunEndpoints
         if (!SkipStepsValidator.TryParse(body?.SkipSteps, isJob, out var parsed, out var error))
         {
             var fieldErrors = new Dictionary<string, string[]> { ["skipSteps"] = [error!] };
-            return (false, null, null, Problems.BadRequest("Invalid skipSteps", error!, fieldErrors));
+            return (false, null, null, null, Problems.BadRequest("Invalid skipSteps", error!, fieldErrors));
         }
 
         string? gitBranch = null;
@@ -54,18 +54,44 @@ internal static class RunEndpoints
             catch (ArgumentException ex)
             {
                 var fieldErrors = new Dictionary<string, string[]> { ["gitBranch"] = [ex.Message] };
-                return (false, null, null, Problems.BadRequest("Invalid gitBranch", ex.Message, fieldErrors));
+                return (false, null, null, null, Problems.BadRequest("Invalid gitBranch", ex.Message, fieldErrors));
             }
         }
 
-        return (true, parsed, gitBranch, null);
+        IReadOnlySet<int>? skipTasks = null;
+        if (body?.SkipTasks is { Count: > 0 } rawSkipTasks)
+        {
+            if (!isJob)
+            {
+                const string msg = "skipTasks is only supported for job runs.";
+                var fieldErrors = new Dictionary<string, string[]> { ["skipTasks"] = [msg] };
+                return (false, null, null, null, Problems.BadRequest("Invalid skipTasks", msg, fieldErrors));
+            }
+
+            var set = new HashSet<int>();
+            foreach (var pos in rawSkipTasks)
+            {
+                if (pos < 0)
+                {
+                    var msg = $"Task position {pos} cannot be negative.";
+                    var fieldErrors = new Dictionary<string, string[]> { ["skipTasks"] = [msg] };
+                    return (false, null, null, null, Problems.BadRequest("Invalid skipTasks", msg, fieldErrors));
+                }
+
+                set.Add(pos);
+            }
+
+            skipTasks = set;
+        }
+
+        return (true, parsed, gitBranch, skipTasks, null);
     }
 
     public static void MapRuns(this IEndpointRouteBuilder app)
     {
         app.MapPost("/api/pipelines/{id:long}/runs", async (long id, HttpRequest http, IRunCoordinator coordinator, CancellationToken ct) =>
         {
-            var (ok, skipSteps, gitBranch, badRequest) = await TryParseTriggerRequestAsync(http, isJob: false, ct);
+            var (ok, skipSteps, gitBranch, _, badRequest) = await TryParseTriggerRequestAsync(http, isJob: false, ct);
             if (!ok)
             {
                 return badRequest!;
