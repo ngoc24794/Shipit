@@ -144,7 +144,12 @@ export const useJobsStore = defineStore('jobs', () => {
     triggeringId.value = id
     error.value = null
     try {
-      const run = options?.skipSteps?.length
+      const hasOptions = Boolean(
+        options?.skipSteps?.length ||
+          options?.skipTasks?.length ||
+          options?.gitBranch?.trim()
+      )
+      const run = hasOptions
         ? await api.triggerJobRun(id, options)
         : await api.triggerJobRun(id)
       await fetchJobs()

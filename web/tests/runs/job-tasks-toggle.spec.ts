@@ -1,9 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import RunDialog from '../../src/components/RunDialog.vue'
 import { HttpShipitApi } from '../../src/api/client'
 import { MockShipitApi } from '../../src/api/mock'
+import { setApi } from '../../src/api'
+import { useJobsStore } from '../../src/stores/jobs'
 
 const sampleTasks = [
   { position: 0, label: 'Chạy migration' },
@@ -248,6 +251,33 @@ describe('Job Task Toggle (T2)', () => {
       // Skipping all tasks when runjob is not skipped throws 400
       const allPositions = job.tasks.map((t, idx) => t.position ?? idx)
       await expect(mock.triggerJobRun(job.id + 999999, { skipTasks: allPositions })).rejects.toThrow()
+    })
+
+    it('useJobsStore.triggerJobRun forwards skipTasks and gitBranch even without skipSteps', async () => {
+      setActivePinia(createPinia())
+      const triggerJobRunSpy = vi.fn().mockResolvedValue({
+        id: 103,
+        jobId: 1,
+        kind: 'job',
+        status: 'queued'
+      })
+      const getJobsSpy = vi.fn().mockResolvedValue([])
+      setApi({
+        triggerJobRun: triggerJobRunSpy,
+        getJobs: getJobsSpy
+      } as any)
+
+      try {
+        const store = useJobsStore()
+        await store.triggerJobRun(1, { skipTasks: [0, 1, 4, 5] })
+        expect(triggerJobRunSpy).toHaveBeenCalledWith(1, { skipTasks: [0, 1, 4, 5] })
+
+        triggerJobRunSpy.mockClear()
+        await store.triggerJobRun(1, { gitBranch: 'release/v1' })
+        expect(triggerJobRunSpy).toHaveBeenCalledWith(1, { gitBranch: 'release/v1' })
+      } finally {
+        setApi(null)
+      }
     })
   })
 })
