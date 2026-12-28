@@ -12,7 +12,7 @@ import {
 import AppButton from '../../components/AppButton.vue'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
 import RunDialog from '../../components/RunDialog.vue'
-import type { StepName } from '../../api/types'
+import type { StepName, TriggerRunOptions } from '../../api/types'
 import StatusBadge from '../../components/StatusBadge.vue'
 import StepTimeline from '../../components/StepTimeline.vue'
 import LogViewer from '../../components/LogViewer.vue'
@@ -22,6 +22,7 @@ import SplitPane from '../../components/SplitPane.vue'
 import KeyValueGrid, { type KeyValueItem } from '../../components/KeyValueGrid.vue'
 import { useApi, ApiError } from '../../api'
 import { useRunsStore } from '../../stores/runs'
+import { useJobsStore } from '../../stores/jobs'
 import type { RunDetail, LogLine, Pipeline, RunStatus } from '../../api/types'
 import { useToast } from '../../composables/useToast'
 import { useShortcuts } from '../../composables/useShortcuts'
@@ -31,6 +32,7 @@ const route = useRoute()
 const router = useRouter()
 const api = useApi()
 const runsStore = useRunsStore()
+const jobsStore = useJobsStore()
 const toast = useToast()
 const { registerMany } = useShortcuts()
 
@@ -301,13 +303,41 @@ function startStream(runId: number) {
 const showRerunDialog = ref(false)
 const rerunError = ref<string | null>(null)
 
+const rerunJobTasks = computed(() => {
+  if (!isJobRun.value) return []
+  const jobId = run.value?.jobId
+  if (jobId) {
+    const liveJob =
+      jobsStore.jobs.find((j) => j.id === jobId) ??
+      (jobsStore.currentJob?.id === jobId ? jobsStore.currentJob : null)
+    if (liveJob?.tasks && liveJob.tasks.length > 0) {
+      return liveJob.tasks.map((t, idx) => ({
+        position: t.position ?? idx,
+        label: t.label
+      }))
+    }
+  }
+  return (run.value?.tasks ?? []).map((t) => ({
+    position: t.position,
+    label: t.label
+  }))
+})
+
 function handleRerun() {
   if (!run.value || showRerunDialog.value) return
   rerunError.value = null
+  if (isJobRun.value && run.value.jobId) {
+    const jobId = run.value.jobId
+    const hasLiveJob =
+      jobsStore.jobs.some((j) => j.id === jobId) || jobsStore.currentJob?.id === jobId
+    if (!hasLiveJob) {
+      jobsStore.getJob(jobId).catch(() => {})
+    }
+  }
   showRerunDialog.value = true
 }
 
-async function confirmRerun(skipSteps: StepName[], gitBranch?: string) {
+async function confirmRerun(skipSteps: StepName[], gitBranch?: string, skipTasks?: number[]) {
   if (!run.value) return
   isTriggering.value = true
   rerunError.value = null
@@ -318,9 +348,10 @@ async function confirmRerun(skipSteps: StepName[], gitBranch?: string) {
       ? runsStore.jobs.find((j) => j.id === run.value?.jobId)?.gitBranch
       : pipeline.value?.gitBranch
     const hasBranchOverride = Boolean(branch && branch !== targetDefaultBranch)
-    const rawOpts: { skipSteps?: StepName[]; gitBranch?: string } = {}
+    const rawOpts: TriggerRunOptions = {}
     if (skipSteps.length > 0) rawOpts.skipSteps = skipSteps
     if (hasBranchOverride) rawOpts.gitBranch = branch
+    if (isJobRun.value && skipTasks && skipTasks.length > 0) rawOpts.skipTasks = skipTasks
     const opts = Object.keys(rawOpts).length > 0 ? rawOpts : undefined
     let newRun: any
     if (isJobRun.value && run.value.jobId) {
@@ -705,6 +736,7 @@ onBeforeUnmount(() => {
       :kind="isJobRun ? 'job' : 'pipeline'"
       :target-name="displayName"
       :default-branch="defaultBranchForRerun"
+      :tasks="rerunJobTasks"
       :loading="isTriggering"
       :error="rerunError"
       @confirm="confirmRerun"

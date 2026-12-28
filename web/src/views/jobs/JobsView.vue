@@ -16,7 +16,7 @@ defineOptions({ name: 'JobsView' })
 import AppButton from '../../components/AppButton.vue'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
 import RunDialog from '../../components/RunDialog.vue'
-import type { StepName } from '../../api/types'
+import type { StepName, TriggerRunOptions } from '../../api/types'
 import EmptyState from '../../components/EmptyState.vue'
 import StatusBadge from '../../components/StatusBadge.vue'
 import DataToolbar, { type DataToolbarFilter } from '../../components/DataToolbar.vue'
@@ -151,7 +151,7 @@ function handleTriggerRun(job: Job) {
   isRunDialogOpen.value = true
 }
 
-async function confirmTriggerRun(skipSteps: StepName[], gitBranch?: string) {
+async function confirmTriggerRun(skipSteps: StepName[], gitBranch?: string, skipTasks?: number[]) {
   if (!runningJob.value) return
   const job = runningJob.value
   triggeringJobId.value = job.id
@@ -160,9 +160,10 @@ async function confirmTriggerRun(skipSteps: StepName[], gitBranch?: string) {
   try {
     const branch = gitBranch?.trim()
     const hasBranchOverride = Boolean(branch && branch !== job.gitBranch)
-    const opts: { skipSteps?: StepName[]; gitBranch?: string } = {}
+    const opts: TriggerRunOptions = {}
     if (skipSteps.length > 0) opts.skipSteps = skipSteps
     if (hasBranchOverride) opts.gitBranch = branch
+    if (skipTasks && skipTasks.length > 0) opts.skipTasks = skipTasks
     const run = Object.keys(opts).length > 0
       ? await store.triggerJobRun(job.id, opts)
       : await store.triggerJobRun(job.id)
@@ -464,6 +465,7 @@ async function handleDelete() {
       kind="job"
       :target-name="runningJob?.name ?? ''"
       :default-branch="runningJob?.gitBranch ?? ''"
+      :tasks="runningJob?.tasks ?? []"
       :loading="runDialogLoading"
       :error="runDialogError"
       @confirm="confirmTriggerRun"

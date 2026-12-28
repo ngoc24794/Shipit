@@ -563,12 +563,18 @@ paths:
     post:
       tags: [jobs]
       summary: Trigger a run (409 if this job already has an active run)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TriggerRunRequest' }
       responses:
         '202':
           description: Run accepted and queued
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Run' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
@@ -1109,5 +1115,19 @@ components:
           type: array
           items: { $ref: '#/components/schemas/RbacNamespaceSyncResult' }
         allSucceeded: { type: boolean }
+    TriggerRunRequest:
+      type: object
+      properties:
+        skipSteps:
+          type: array
+          nullable: true
+          items: { type: string }
+        gitBranch:
+          type: string
+          nullable: true
+        skipTasks:
+          type: array
+          nullable: true
+          items: { type: integer }
 security:
   - sessionCookie: []

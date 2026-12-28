@@ -8,6 +8,7 @@ import AppButton from './AppButton.vue'
 import AppField from './AppField.vue'
 import AppInput from './AppInput.vue'
 import RunStepsSelector from './RunStepsSelector.vue'
+import RunTasksSelector, { type RunTaskOption } from './RunTasksSelector.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -15,11 +16,13 @@ const props = withDefaults(
     kind: RunTargetKind
     targetName: string
     defaultBranch?: string
+    tasks?: RunTaskOption[]
     loading?: boolean
     error?: string | null
   }>(),
   {
     defaultBranch: '',
+    tasks: () => [],
     loading: false,
     error: null
   }
@@ -27,12 +30,27 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
-  (e: 'confirm', skipSteps: StepName[], gitBranch?: string): void
+  (e: 'confirm', skipSteps: StepName[], gitBranch?: string, skipTasks?: number[]): void
 }>()
 
 const skipSteps = ref<StepName[]>([])
+const skipTasks = ref<number[]>([])
 const gitBranch = ref('')
 const runButtonRef = ref<InstanceType<typeof AppButton> | null>(null)
+
+const isRunJobSkipped = computed(
+  () => props.kind === 'job' && skipSteps.value.includes('runjob')
+)
+const showTasksSelector = computed(
+  () => props.kind === 'job' && props.tasks.length > 0
+)
+const hasNoEnabledTasks = computed(
+  () =>
+    showTasksSelector.value &&
+    !isRunJobSkipped.value &&
+    props.tasks.every((t) => skipTasks.value.includes(t.position))
+)
+const isConfirmDisabled = computed(() => props.loading || hasNoEnabledTasks.value)
 
 const dialogTitle = computed(() =>
   props.kind === 'job' ? `Chạy Job: ${props.targetName}` : `Chạy Pipeline: ${props.targetName}`
@@ -49,6 +67,7 @@ watch(
   async (open) => {
     if (open) {
       skipSteps.value = []
+      skipTasks.value = []
       gitBranch.value = props.defaultBranch ?? ''
       await nextTick()
       const el = runButtonRef.value?.$el as HTMLElement | undefined
@@ -63,9 +82,15 @@ function close() {
 }
 
 function handleConfirm() {
-  if (props.loading) return
+  if (isConfirmDisabled.value) return
   const branch = gitBranch.value.trim()
-  if (branch) {
+  const sortedSkipTasks =
+    showTasksSelector.value && !isRunJobSkipped.value
+      ? [...skipTasks.value].sort((a, b) => a - b)
+      : []
+  if (sortedSkipTasks.length > 0) {
+    emit('confirm', [...skipSteps.value], branch || undefined, sortedSkipTasks)
+  } else if (branch) {
     emit('confirm', [...skipSteps.value], branch)
   } else {
     emit('confirm', [...skipSteps.value])
@@ -116,6 +141,14 @@ function handleConfirm() {
         :kind="kind"
         :disabled="loading"
       />
+
+      <RunTasksSelector
+        v-if="showTasksSelector"
+        v-model="skipTasks"
+        :tasks="tasks"
+        :run-job-skipped="isRunJobSkipped"
+        :disabled="loading"
+      />
     </div>
 
     <template #footer>
@@ -132,6 +165,7 @@ function handleConfirm() {
         variant="primary"
         size="sm"
         :loading="loading"
+        :disabled="isConfirmDisabled"
         :icon="Play"
         data-testid="run-dialog-confirm"
         @click="handleConfirm"

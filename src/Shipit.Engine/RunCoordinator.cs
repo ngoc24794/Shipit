@@ -78,7 +78,7 @@ public sealed class RunCoordinator(
         return run;
     }
 
-    public async Task<Run> TriggerJobAsync(long jobId, CancellationToken cancellationToken = default, IReadOnlySet<StepName>? skipSteps = null, string? gitBranch = null)
+    public async Task<Run> TriggerJobAsync(long jobId, CancellationToken cancellationToken = default, IReadOnlySet<StepName>? skipSteps = null, string? gitBranch = null, IReadOnlySet<int>? skipTasks = null)
     {
         SkipStepsValidator.ValidateOrThrow(skipSteps, isJob: true);
         await using var db = await dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
@@ -98,6 +98,28 @@ public sealed class RunCoordinator(
             .ToListAsync(cancellationToken).ConfigureAwait(false);
 
         var skipRunJob = skipSteps?.Contains(StepName.RunJob) == true;
+        if (skipTasks is { Count: > 0 })
+        {
+            var validPositions = tasks.Select(t => t.Position).ToHashSet();
+            foreach (var pos in skipTasks)
+            {
+                if (pos < 0)
+                {
+                    throw new InvalidSkipTasksException($"Task position {pos} is invalid; positions must be non-negative.");
+                }
+
+                if (!validPositions.Contains(pos))
+                {
+                    throw new InvalidSkipTasksException($"Task position {pos} does not exist on job {jobId}.");
+                }
+            }
+
+            if (!skipRunJob && tasks.Count > 0 && tasks.All(t => skipTasks.Contains(t.Position)))
+            {
+                throw new InvalidSkipTasksException("At least one task must be selected when run_job is enabled.");
+            }
+        }
+
         var effectiveBranch = string.IsNullOrWhiteSpace(gitBranch) ? job.GitBranch : gitBranch.Trim();
         var run = new Run
         {
@@ -114,7 +136,7 @@ public sealed class RunCoordinator(
             {
                 Position = t.Position,
                 Label = t.Label,
-                Status = skipRunJob ? StepStatus.Skipped : StepStatus.Pending,
+                Status = (skipRunJob || skipTasks?.Contains(t.Position) == true) ? StepStatus.Skipped : StepStatus.Pending,
             }).ToList(),
         };
         db.Runs.Add(run);

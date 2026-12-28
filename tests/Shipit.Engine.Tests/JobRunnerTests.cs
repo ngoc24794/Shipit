@@ -362,4 +362,114 @@ public sealed class JobRunnerTests
         Assert.NotEmpty(fakeK8s.Requests);
         Assert.StartsWith("cluster-registry.internal:5000/shipit-demo-job:", fakeK8s.Requests[0].Image);
     }
+
+    [Fact]
+    public async Task SkipTasks_SkipsSelectedTasks_RunsEnabledTasksInOrder()
+    {
+        using var env = new EngineTestEnv();
+        var fakeK8s = new FakeK8sJobRunner(EngineTestEnv.AllowJobDefault());
+        var runner = env.Runner(EngineTestEnv.Slave(), jobRunner: fakeK8s, allowList: EngineTestEnv.AllowJobDefault());
+        var coordinator = env.Coordinator(runner, fakeK8s);
+
+        var jobTasks = new List<JobTask>
+        {
+            new() { Position = 0, Label = "first", ArgsJson = "[\"echo\",\"0\"]", TimeoutSeconds = 60 },
+            new() { Position = 1, Label = "middle", ArgsJson = "[\"echo\",\"1\"]", TimeoutSeconds = 60 },
+            new() { Position = 2, Label = "last", ArgsJson = "[\"echo\",\"2\"]", TimeoutSeconds = 60 },
+        };
+        var jobId = await env.CreateJobAsync(tasks: jobTasks);
+
+        var run = await coordinator.TriggerJobAsync(jobId, CancellationToken.None, skipTasks: new HashSet<int> { 0, 2 });
+
+        var queuedTasks = await env.GetRunTasksAsync(run.Id);
+        Assert.Equal(StepStatus.Skipped, queuedTasks[0].Status);
+        Assert.Equal(StepStatus.Pending, queuedTasks[1].Status);
+        Assert.Equal(StepStatus.Skipped, queuedTasks[2].Status);
+
+        await runner.ExecuteAsync(run.Id, CancellationToken.None, CancellationToken.None);
+
+        var dbRun = await env.GetRunAsync(run.Id);
+        Assert.Equal(RunStatus.Success, dbRun.Status);
+        Assert.Equal(StepStatus.Success, EngineTestEnv.StepStatusOf(dbRun, StepName.RunJob));
+
+        var finishedTasks = await env.GetRunTasksAsync(run.Id);
+        Assert.Equal(StepStatus.Skipped, finishedTasks[0].Status);
+        Assert.Null(finishedTasks[0].K8sJobName);
+        Assert.Null(finishedTasks[0].StartedAt);
+        Assert.Equal(StepStatus.Success, finishedTasks[1].Status);
+        Assert.Equal(0, finishedTasks[1].ExitCode);
+        Assert.Equal(StepStatus.Skipped, finishedTasks[2].Status);
+        Assert.Null(finishedTasks[2].K8sJobName);
+
+        Assert.Single(fakeK8s.Requests);
+        Assert.Equal("1", fakeK8s.Requests[0].Labels["shipit/task"]);
+
+        var logs = await env.GetLogsAsync(run.Id);
+        Assert.Contains(logs, l => l.Step == StepName.RunJob && l.TaskPosition == 0 && l.Text.Contains("(skipped)"));
+        Assert.Contains(logs, l => l.Step == StepName.RunJob && l.TaskPosition == 2 && l.Text.Contains("(skipped)"));
+    }
+
+    [Fact]
+    public async Task SkipTasks_EnabledTaskFails_MarksRemainingPendingAsSkipped_PreservesEarlierStatus()
+    {
+        using var env = new EngineTestEnv();
+        var fakeK8s = new FakeK8sJobRunner(EngineTestEnv.AllowJobDefault());
+        fakeK8s.ScenariosByPosition["2"] = new FakeJobScenario { ExitCode = 2, FailureMessage = "job exited with code 2" };
+        var runner = env.Runner(EngineTestEnv.Slave(), jobRunner: fakeK8s, allowList: EngineTestEnv.AllowJobDefault());
+        var coordinator = env.Coordinator(runner, fakeK8s);
+
+        var jobTasks = new List<JobTask>
+        {
+            new() { Position = 0, Label = "pre-skipped", ArgsJson = "[\"echo\",\"0\"]", TimeoutSeconds = 60 },
+            new() { Position = 1, Label = "succeeds", ArgsJson = "[\"echo\",\"1\"]", TimeoutSeconds = 60 },
+            new() { Position = 2, Label = "fails", ArgsJson = "[\"echo\",\"2\"]", TimeoutSeconds = 60 },
+            new() { Position = 3, Label = "never-runs", ArgsJson = "[\"echo\",\"3\"]", TimeoutSeconds = 60 },
+        };
+        var jobId = await env.CreateJobAsync(tasks: jobTasks);
+
+        var run = await coordinator.TriggerJobAsync(jobId, CancellationToken.None, skipTasks: new HashSet<int> { 0 });
+        await runner.ExecuteAsync(run.Id, CancellationToken.None, CancellationToken.None);
+
+        var dbRun = await env.GetRunAsync(run.Id);
+        Assert.Equal(RunStatus.Failed, dbRun.Status);
+
+        var tasks = await env.GetRunTasksAsync(run.Id);
+        Assert.Equal(StepStatus.Skipped, tasks[0].Status);
+        Assert.Equal(StepStatus.Success, tasks[1].Status);
+        Assert.Equal(StepStatus.Failed, tasks[2].Status);
+        Assert.Equal(2, tasks[2].ExitCode);
+        Assert.Equal(StepStatus.Skipped, tasks[3].Status);
+
+        Assert.Equal(2, fakeK8s.Requests.Count);
+        Assert.Equal(["1", "2"], fakeK8s.Requests.Select(r => r.Labels["shipit/task"]).ToArray());
+    }
+
+    [Fact]
+    public async Task TriggerJobAsync_InvalidSkipTasks_ThrowsInvalidSkipTasksException()
+    {
+        using var env = new EngineTestEnv();
+        var fakeK8s = new FakeK8sJobRunner(EngineTestEnv.AllowJobDefault());
+        var runner = env.Runner(EngineTestEnv.Slave(), jobRunner: fakeK8s, allowList: EngineTestEnv.AllowJobDefault());
+        var coordinator = env.Coordinator(runner, fakeK8s);
+
+        var jobId = await env.CreateJobAsync(); // tasks at positions 1 and 2
+
+        await Assert.ThrowsAsync<InvalidSkipTasksException>(() =>
+            coordinator.TriggerJobAsync(jobId, CancellationToken.None, skipTasks: new HashSet<int> { -1 }));
+
+        await Assert.ThrowsAsync<InvalidSkipTasksException>(() =>
+            coordinator.TriggerJobAsync(jobId, CancellationToken.None, skipTasks: new HashSet<int> { 99 }));
+
+        await Assert.ThrowsAsync<InvalidSkipTasksException>(() =>
+            coordinator.TriggerJobAsync(jobId, CancellationToken.None, skipTasks: new HashSet<int> { 1, 2 }));
+
+        // Allowed when run_job is skipped
+        var run = await coordinator.TriggerJobAsync(
+            jobId,
+            CancellationToken.None,
+            skipSteps: new HashSet<StepName> { StepName.RunJob },
+            skipTasks: new HashSet<int> { 1, 2 });
+        var queuedTasks = await env.GetRunTasksAsync(run.Id);
+        Assert.All(queuedTasks, t => Assert.Equal(StepStatus.Skipped, t.Status));
+    }
 }

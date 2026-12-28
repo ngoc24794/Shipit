@@ -73,6 +73,7 @@ export type StepStatus = 'pending' | 'running' | 'success' | 'failed' | 'skipped
 export interface TriggerRunOptions {
   skipSteps?: StepName[]
   gitBranch?: string
+  skipTasks?: number[]
 }
 
 export interface Run {

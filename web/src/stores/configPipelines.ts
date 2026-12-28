@@ -96,7 +96,8 @@ export const useConfigPipelinesStore = defineStore('configPipelines', () => {
     triggeringId.value = pipelineId
     error.value = null
     try {
-      const run = options?.skipSteps?.length
+      const hasOptions = Boolean(options?.skipSteps?.length || options?.gitBranch?.trim())
+      const run = hasOptions
         ? await api.triggerRun(pipelineId, options)
         : await api.triggerRun(pipelineId)
       pipelinesSwr.invalidate()

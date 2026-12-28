@@ -434,6 +434,49 @@ public class JobEndToEndTests
             Assert.DoesNotContain(secret, content, StringComparison.OrdinalIgnoreCase);
         }
     }
+
+    [Fact]
+    public async Task SkipTasks_SkipsFirstTask_RunsSecondTaskAndSucceeds()
+    {
+        using var factory = new E2EFactory();
+        var client = await factory.LoggedInClientAsync();
+
+        var sshId = await client.CreateAsync("/api/credentials", new { name = "e2e-skip-ssh", kind = "ssh_key", value = E2EFactory.SshKey });
+        var gitId = await client.CreateAsync("/api/credentials", new { name = "e2e-skip-git", kind = "git_token", value = E2EFactory.GitToken });
+        var regId = await client.CreateAsync("/api/credentials", new { name = "e2e-skip-reg", kind = "registry", username = "u", value = E2EFactory.RegistryPassword });
+        var slaveId = await client.CreateAsync("/api/slaves", new { name = "e2e-skip-slave", host = "192.168.1.49", port = 22, user = "devops", sshCredentialId = sshId });
+        await client.SeedJobAllowEntriesAsync(Namespace);
+
+        var jobPayload = CreateDbMigratorJobPayload(gitId, slaveId, regId, Namespace);
+        var jobId = await client.CreateAsync("/api/jobs", jobPayload);
+
+        var triggerResponse = await client.PostAsJsonAsync($"/api/jobs/{jobId}/runs", new { skipTasks = new[] { 0 } });
+        Assert.Equal(HttpStatusCode.Accepted, triggerResponse.StatusCode);
+        var runId = (await triggerResponse.ReadJsonAsync()).GetProperty("id").GetInt64();
+
+        var run = await client.WaitForRunAsync(runId, "success", "failed", "cancelled");
+        Assert.Equal("success", run.GetProperty("status").GetString());
+
+        var tasks = run.GetProperty("tasks").EnumerateArray().ToList();
+        Assert.Equal(2, tasks.Count);
+        Assert.Equal("skipped", tasks[0].GetProperty("status").GetString());
+        Assert.Equal(JsonValueKind.Null, tasks[0].GetProperty("exitCode").ValueKind);
+        Assert.Equal("success", tasks[1].GetProperty("status").GetString());
+        Assert.Equal(0, tasks[1].GetProperty("exitCode").GetInt32());
+
+        var logsResponse = await client.GetAsync($"/api/runs/{runId}/logs");
+        Assert.Equal(HttpStatusCode.OK, logsResponse.StatusCode);
+        var logLines = (await logsResponse.ReadJsonAsync()).EnumerateArray().ToList();
+        Assert.Contains(logLines, l =>
+            l.TryGetProperty("taskPosition", out var tp) &&
+            tp.ValueKind == JsonValueKind.Number &&
+            tp.GetInt32() == 0 &&
+            l.GetProperty("text").GetString()!.Contains("(skipped)", StringComparison.Ordinal));
+        Assert.Contains(logLines, l =>
+            l.TryGetProperty("taskPosition", out var tp) &&
+            tp.ValueKind == JsonValueKind.Number &&
+            tp.GetInt32() == 1);
+    }
 }
 
 internal static class JobTestClientExtensions

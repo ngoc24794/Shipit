@@ -18,6 +18,9 @@ export async function runJob(id: number, options?: TriggerRunOptions): Promise<R
   if (gitBranch) {
     payload.gitBranch = gitBranch
   }
+  if (options?.skipTasks && options.skipTasks.length > 0) {
+    payload.skipTasks = options.skipTasks
+  }
   const init: RequestInit = {
     method: 'POST',
     headers: {

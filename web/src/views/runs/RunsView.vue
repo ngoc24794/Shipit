@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated, watch, nextTick, type CSSProperties } from 'vue'
 import { useRouter } from 'vue-router'
 import { Play, RotateCw, PlayCircle, Search, Check, ChevronDown, GitBranch } from 'lucide-vue-next'
 import AppTable from '../../components/AppTable.vue'
@@ -20,6 +20,7 @@ import { useRunsStore } from '../../stores/runs'
 import { useToast } from '../../composables/useToast'
 import { useDataTable } from '../../composables/useDataTable'
 import { useShortcuts } from '../../composables/useShortcuts'
+import { useFloating } from '../../composables/useFloating'
 import { formatDateTime, formatDuration } from './formatters'
 import { ApiError } from '../../api/client'
 import type { GetRunsParams, Run, RunStatus } from '../../api/types'
@@ -35,6 +36,56 @@ const triggerKind = ref<'pipeline' | 'job'>('pipeline')
 const triggerTargetId = ref<number | null>(null)
 const triggerSearchQuery = ref('')
 const comboboxOpen = ref(false)
+const triggerComboboxRef = ref<HTMLElement | null>(null)
+const triggerDropdownRef = ref<HTMLElement | null>(null)
+const triggerSearchInputRef = ref<HTMLInputElement | null>(null)
+
+const { x: floatingX, y: floatingY, updatePosition } = useFloating(
+  triggerComboboxRef,
+  triggerDropdownRef,
+  comboboxOpen,
+  { placement: 'bottom-start', offset: 4, flip: true }
+)
+
+const triggerDropdownStyle = computed<CSSProperties>(() => {
+  const triggerWidth = triggerComboboxRef.value?.getBoundingClientRect().width
+  return {
+    position: 'fixed',
+    top: `${floatingY.value}px`,
+    left: `${floatingX.value}px`,
+    zIndex: 9999,
+    ...(triggerWidth ? { width: `${triggerWidth}px` } : {})
+  }
+})
+
+function handleComboboxOutsidePointerDown(event: MouseEvent) {
+  const target = event.target as Node | null
+  if (!target) return
+  if (triggerComboboxRef.value?.contains(target)) return
+  if (triggerDropdownRef.value?.contains(target)) return
+  comboboxOpen.value = false
+}
+
+function handleComboboxOutsideScroll(event: Event) {
+  const target = event.target as Node | null
+  if (
+    target &&
+    triggerDropdownRef.value &&
+    (triggerDropdownRef.value === target || triggerDropdownRef.value.contains(target))
+  ) {
+    return
+  }
+  comboboxOpen.value = false
+}
+
+function handleComboboxKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && comboboxOpen.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    comboboxOpen.value = false
+    triggerComboboxRef.value?.focus()
+  }
+}
 const isTriggering = ref(false)
 const triggerError = ref<string | null>(null)
 const currentTime = ref(Date.now())
@@ -254,9 +305,30 @@ watch(
 watch(triggerKind, (nextKind) => {
   triggerError.value = null
   triggerSearchQuery.value = ''
+  comboboxOpen.value = false
   triggerSkipSteps.value = []
   const list = nextKind === 'job' ? runsStore.jobs : runsStore.pipelines
   triggerTargetId.value = list.length > 0 ? list[0].id : null
+})
+
+watch(showTriggerDialog, (open) => {
+  if (!open) {
+    comboboxOpen.value = false
+    triggerSearchQuery.value = ''
+  }
+})
+
+watch(comboboxOpen, async (open) => {
+  if (open) {
+    document.addEventListener('mousedown', handleComboboxOutsidePointerDown, true)
+    window.addEventListener('scroll', handleComboboxOutsideScroll, true)
+    await nextTick()
+    updatePosition()
+    triggerSearchInputRef.value?.focus()
+  } else {
+    document.removeEventListener('mousedown', handleComboboxOutsidePointerDown, true)
+    window.removeEventListener('scroll', handleComboboxOutsideScroll, true)
+  }
 })
 
 onMounted(async () => {
@@ -290,12 +362,15 @@ onActivated(() => {
 
 onDeactivated(() => {
   isViewActive = false
+  comboboxOpen.value = false
   stopPolling()
   stopSecondTimer()
 })
 
 onBeforeUnmount(() => {
   isViewActive = false
+  document.removeEventListener('mousedown', handleComboboxOutsidePointerDown, true)
+  window.removeEventListener('scroll', handleComboboxOutsideScroll, true)
   stopPolling()
   stopSecondTimer()
 })
@@ -714,6 +789,7 @@ registerMany([
             <template #default="{ id, ariaDescribedby }">
               <div class="relative">
                 <button
+                  ref="triggerComboboxRef"
                   :id="id"
                   type="button"
                   role="combobox"
@@ -721,6 +797,7 @@ registerMany([
                   :aria-describedby="ariaDescribedby"
                   class="w-full h-10 px-3 text-sm rounded-[6px] bg-card text-fg border border-border flex items-center justify-between gap-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-ring focus-visible:border-primary"
                   @click="comboboxOpen = !comboboxOpen"
+                  @keydown="handleComboboxKeydown"
                 >
                   <span class="truncate">
                     {{
@@ -734,55 +811,62 @@ registerMany([
                   <ChevronDown class="w-4 h-4 text-muted-fg shrink-0" aria-hidden="true" />
                 </button>
 
-                <div
-                  v-if="comboboxOpen"
-                  class="mt-1 w-full rounded-[6px] border border-border bg-card shadow-lg overflow-hidden"
-                >
-                  <div class="p-2 border-b border-border bg-muted/40 relative">
-                    <Search
-                      class="w-3.5 h-3.5 text-muted-fg absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
-                      aria-hidden="true"
-                    />
-                    <input
-                      v-model="triggerSearchQuery"
-                      type="text"
-                      :placeholder="triggerKind === 'job' ? 'Tìm job...' : 'Tìm pipeline...'"
-                      aria-label="Lọc danh sách"
-                      class="w-full h-8 pl-7 pr-2 text-xs rounded-[4px] bg-bg text-fg border border-border focus-visible:outline-2 focus-visible:outline-ring"
-                    />
-                  </div>
-                  <ul
-                    role="listbox"
-                    class="max-h-48 overflow-auto divide-y divide-border/50"
+                <Teleport to="body">
+                  <div
+                    v-if="comboboxOpen"
+                    ref="triggerDropdownRef"
+                    :style="triggerDropdownStyle"
+                    data-testid="runs-trigger-combobox-dropdown"
+                    class="rounded-[6px] border border-border bg-card shadow-lg overflow-hidden"
+                    @keydown="handleComboboxKeydown"
                   >
-                    <li
-                      v-if="filteredTriggerOptions.length === 0"
-                      class="px-3 py-2.5 text-xs text-muted-fg text-center"
-                    >
-                      Không tìm thấy kết quả
-                    </li>
-                    <li
-                      v-for="opt in filteredTriggerOptions"
-                      :key="opt.id"
-                      role="option"
-                      :aria-selected="opt.id === triggerTargetId"
-                      :class="[
-                        'px-3 py-2 text-sm flex items-center justify-between cursor-pointer transition-colors',
-                        opt.id === triggerTargetId
-                          ? 'bg-primary/10 text-primary font-medium'
-                          : 'text-fg hover:bg-muted'
-                      ]"
-                      @click="selectTriggerOption(opt)"
-                    >
-                      <span class="truncate">{{ opt.name }} (#{{ opt.id }})</span>
-                      <Check
-                        v-if="opt.id === triggerTargetId"
-                        class="w-4 h-4 text-primary shrink-0"
+                    <div class="p-2 border-b border-border bg-muted/40 relative">
+                      <Search
+                        class="w-3.5 h-3.5 text-muted-fg absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
                         aria-hidden="true"
                       />
-                    </li>
-                  </ul>
-                </div>
+                      <input
+                        ref="triggerSearchInputRef"
+                        v-model="triggerSearchQuery"
+                        type="text"
+                        :placeholder="triggerKind === 'job' ? 'Tìm job...' : 'Tìm pipeline...'"
+                        aria-label="Lọc danh sách"
+                        class="w-full h-8 pl-7 pr-2 text-xs rounded-[4px] bg-bg text-fg border border-border focus-visible:outline-2 focus-visible:outline-ring"
+                      />
+                    </div>
+                    <ul
+                      role="listbox"
+                      class="max-h-48 overflow-auto divide-y divide-border/50"
+                    >
+                      <li
+                        v-if="filteredTriggerOptions.length === 0"
+                        class="px-3 py-2.5 text-xs text-muted-fg text-center"
+                      >
+                        Không tìm thấy kết quả
+                      </li>
+                      <li
+                        v-for="opt in filteredTriggerOptions"
+                        :key="opt.id"
+                        role="option"
+                        :aria-selected="opt.id === triggerTargetId"
+                        :class="[
+                          'px-3 py-2 text-sm flex items-center justify-between cursor-pointer transition-colors',
+                          opt.id === triggerTargetId
+                            ? 'bg-primary/10 text-primary font-medium'
+                            : 'text-fg hover:bg-muted'
+                        ]"
+                        @click="selectTriggerOption(opt)"
+                      >
+                        <span class="truncate">{{ opt.name }} (#{{ opt.id }})</span>
+                        <Check
+                          v-if="opt.id === triggerTargetId"
+                          class="w-4 h-4 text-primary shrink-0"
+                          aria-hidden="true"
+                        />
+                      </li>
+                    </ul>
+                  </div>
+                </Teleport>
               </div>
             </template>
           </AppField>

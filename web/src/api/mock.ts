@@ -1715,27 +1715,32 @@ export class MockShipitApi implements ShipitApi {
     }
 
     const isRunJobSkipped = skipSteps.includes('runjob')
+    const skipTasks = options?.skipTasks ?? []
+    const skipTaskSet = new Set(skipTasks)
     const nextId = this.runs.length > 0 ? Math.max(...this.runs.map((r) => r.id)) + 1 : 1
-    const tasks: RunTask[] =
+    const rawTasks =
       job.tasks && job.tasks.length > 0
         ? job.tasks.map((t, idx) => ({
             position: t.position ?? idx,
-            label: t.label,
-            status: (isRunJobSkipped ? 'skipped' : 'pending') as RunTask['status'],
-            exitCode: null,
-            startedAt: null,
-            finishedAt: null
+            label: t.label
           }))
-        : [
-            {
-              position: 0,
-              label: 'Khởi tạo',
-              status: (isRunJobSkipped ? 'skipped' : 'pending') as RunTask['status'],
-              exitCode: null,
-              startedAt: null,
-              finishedAt: null
-            }
-          ]
+        : [{ position: 0, label: 'Khởi tạo' }]
+
+    if (!isRunJobSkipped && rawTasks.every((t) => skipTaskSet.has(t.position))) {
+      throw new ApiError(400, 'Cần chọn ít nhất 1 tác vụ để chạy', {
+        title: 'Invalid skipTasks',
+        detail: 'At least one task must remain enabled when run_job is not skipped.'
+      })
+    }
+
+    const tasks: RunTask[] = rawTasks.map((t) => ({
+      position: t.position,
+      label: t.label,
+      status: (isRunJobSkipped || skipTaskSet.has(t.position) ? 'skipped' : 'pending') as RunTask['status'],
+      exitCode: null,
+      startedAt: null,
+      finishedAt: null
+    }))
 
     const gitBranch = options?.gitBranch?.trim() || job.gitBranch
     const newRun: RunDetail = {

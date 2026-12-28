@@ -25,7 +25,8 @@ public interface IRunCoordinator
     /// </summary>
     /// <exception cref="JobNotFoundException">No such job.</exception>
     /// <exception cref="JobRunConflictException">The job already has an active run.</exception>
-    Task<Run> TriggerJobAsync(long jobId, CancellationToken cancellationToken = default, IReadOnlySet<StepName>? skipSteps = null, string? gitBranch = null);
+    /// <exception cref="InvalidSkipTasksException">One or more skipped task positions are invalid.</exception>
+    Task<Run> TriggerJobAsync(long jobId, CancellationToken cancellationToken = default, IReadOnlySet<StepName>? skipSteps = null, string? gitBranch = null, IReadOnlySet<int>? skipTasks = null);
 
     /// <summary>
     /// Cancels a queued or currently executing run.
